@@ -109,6 +109,7 @@ cat_radio_type_t cat_radio_type(void);
  * allowlist (cat_transport_policy.c); "TX;" passes only inside
  * cat_qdx_key_down() below. */
 bool cat_is_qdx(void);
+bool cat_is_g106(void);   /* G106 on the DE-19 (CH340 CI-V), driven through the QDX path */
 /* "QMX" / "QDX" / "radio" (none identified) for user-visible text. */
 const char *cat_radio_name(void);
 /* "QMX", "QMX+" or "QDX"; NULL while not known (no radio, or a QMX whose band

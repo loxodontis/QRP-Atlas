@@ -45,6 +45,16 @@
  * rx_source_t. Read on the hot path, so it is a plain bool, not a call. */
 static bool s_src_is_real = false;
 bool dsp_source_is_real(void) { return s_src_is_real; }
+/* G106 via the DE-19: a real (one-channel) source that still HAS a dial. */
+static bool s_src_usb_real = false;
+bool dsp_source_no_dial(void) { return s_src_is_real && !s_src_usb_real; }
+void dsp_set_usb_real_source(bool on)
+{
+    if (on == s_src_usb_real) return;
+    s_src_usb_real = on;
+    s_src_is_real = on || rx_source_is_real(settings_get_rx_source());
+    ESP_LOGW("dsp", "USB real source %s: FT8/JS8/WSPR capture takes I directly", on ? "ON" : "off");
+}
 static volatile uint32_t s_spec_dial_hz = 0;
 uint32_t dsp_get_spectrum_dial_hz(void) { return s_spec_dial_hz; }
 
@@ -662,7 +672,7 @@ esp_err_t dsp_init(void)
 
     /* Latched once: the input source cannot change without a restart
      * (rx_source_t), so reading it here keeps settings off the hot path. */
-    s_src_is_real = rx_source_is_real(settings_get_rx_source());
+    s_src_is_real = s_src_usb_real || rx_source_is_real(settings_get_rx_source());
     if (s_src_is_real)
         ESP_LOGW(TAG, "source is REAL (one channel): FT8/JS8/WSPR capture takes I "
                       "directly, the fs/4 IF mixer is bypassed");

@@ -61,6 +61,8 @@ esp_err_t dsp_init(void);
  *
  * Latched at dsp_init(); the source cannot change without a restart. */
 bool dsp_source_is_real(void);
+bool dsp_source_no_dial(void);          /* real AND no radio dial (line-in / mic) */
+void dsp_set_usb_real_source(bool on);  /* G106 DE-19 16-bit mono USB audio */
 
 uint32_t dsp_get_spectrum_dial_hz(void);
 

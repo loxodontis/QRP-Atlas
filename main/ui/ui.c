@@ -3027,7 +3027,7 @@ bool ui_pan_view_current(pan_view_cfg_t *c, pan_view_t *v, int n_bins)
          *
          * The negative half of the span stays empty, and that is honest: it
          * is the half one channel cannot tell you about. */
-        if (dsp_source_is_real()) c->dial_hz = 0;
+        if (dsp_source_no_dial()) c->dial_hz = 0;
     }
     c->if_offset_hz      = ui_get_if_offset_hz();
     c->zoom              = s_zoom_factor;
@@ -7481,7 +7481,7 @@ static void update_bandplan_strip(uint32_t freq_hz)
      * SSB segments under a 0-24 kHz audio display is pure invention - there
      * is no dial for it to describe. Hidden rather than blanked so it takes
      * no taps either: it is a draggable tuning control. */
-    if (dsp_source_is_real()) {
+    if (dsp_source_no_dial()) {
         lv_obj_add_flag(s_bandplan_obj, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -11261,7 +11261,7 @@ void ui_update_frequency(uint32_t freq_hz)
      *
      * The guide claimed the band display "goes quiet" in line-in mode. It
      * did not - nothing gated it on the source. It does now. */
-    if (dsp_source_is_real()) {
+    if (dsp_source_no_dial()) {
         snprintf(buf, sizeof(buf), "Line-in mode");
     } else {
         char fs[16]; format_freq_hz(freq_shown_hz((uint32_t)freq_hz), g_freq_style, fs, sizeof(fs));
@@ -11395,7 +11395,7 @@ void ui_refresh_freq_label(uint32_t freq_hz)
     char buf[32];
     /* Same rule as ui_update_frequency() - see the note there. Both writers,
      * or the FA poll would quietly put the dial back. */
-    if (dsp_source_is_real()) {
+    if (dsp_source_no_dial()) {
         snprintf(buf, sizeof(buf), "Line-in mode");
     } else {
         char fs[16]; format_freq_hz(freq_shown_hz((uint32_t)freq_hz), g_freq_style, fs, sizeof(fs));
@@ -11460,7 +11460,7 @@ void ui_update_band(const char *band)
      * only into the label, because the top-bar reconcile AND the web status
      * JSON both read that string - gate the label alone and the other two
      * surfaces go on naming a band the operator is not on. */
-    if (dsp_source_is_real()) band = "---";
+    if (dsp_source_no_dial()) band = "---";
     strncpy(s_current_band, band, sizeof(s_current_band) - 1);
     s_current_band[sizeof(s_current_band) - 1] = '\0';
     if (display_lock(100)) {

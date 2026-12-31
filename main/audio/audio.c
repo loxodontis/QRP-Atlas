@@ -5,6 +5,7 @@
 #include "util/usb_patch_counters.h"  // #189: report the silent USB patches' counts
 #include "util/sock_probe.h"          // #313: socket-exhaustion canary
 #include "dsp.h"
+#include "g106_rx.h"
 
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -500,8 +501,10 @@ static void qdx_probe_playback(uint8_t addr, uint8_t iface_num)
     }
     uac_host_dev_info_t info = {0};
     err = uac_host_get_device_info(dev, &info);
-    if (err != ESP_OK || info.VID != 0x0483 || info.PID != 0xA34C ||
-        info.iface_num != QDX_USB_TX_PLAYBACK_IFACE || info.type != UAC_STREAM_TX) {
+    const bool g106_ok = cat_is_g106() && info.VID == 0x0D8C && info.PID == 0x0012 &&
+                         info.type == UAC_STREAM_TX;   /* DE-19 C-Media */
+    if (!g106_ok && (err != ESP_OK || info.VID != 0x0483 || info.PID != 0xA34C ||
+        info.iface_num != QDX_USB_TX_PLAYBACK_IFACE || info.type != UAC_STREAM_TX)) {
         ESP_LOGW(TAG, "QDX playback probe: not the QDX playback interface "
                       "(%s, %04x:%04x iface %u) - QDX TX unavailable",
                  esp_err_to_name(err), info.VID, info.PID, info.iface_num);
@@ -763,6 +766,9 @@ static inline int32_t s24_to_s32(const uint8_t *p)
 // counter, nothing walked (cyan-flash rule), and it reports on the existing
 // 1 Hz line rather than adding one. If it stays 0 in the field then partial
 // frames are not happening and the mirror images have another cause.
+/* G106 via the DE-19: the RX stream is 16-bit mono (C-Media 0D8C:0012). */
+static bool s_g106_mono16;
+
 static bool process_rx(void)
 {
     /* ⭐ BOTH IN PSRAM. These two were the largest internal-RAM statics in the
@@ -808,6 +814,22 @@ static bool process_rx(void)
             // flat-spectrum floor for re-seeding once real samples resume.
             s_flat_reset_pending = true;
             return got_data;
+        }
+
+        if (s_g106_mono16) {
+            /* G106 via the DE-19: 16-bit mono, 2 bytes a frame. */
+            size_t avail16 = s_carry_len + bytes_read;
+            size_t frames  = avail16 / 2;
+            size_t rem16   = avail16 & 1u;
+            if (rem16) memcpy(s_carry, raw + frames * 2, rem16);
+            s_carry_len = rem16;
+            if (frames == 0) { s_flat_reset_pending = true; return got_data; }
+            got_data = true;
+            if (s_flat_reset_pending) { s_flat_reset_pending = false; ui_flat_mode_reset(); }
+            int16_t pk = s_peak_left;
+            g106_rx_feed(raw, frames, &pk);
+            s_peak_left = pk; s_peak_right = pk;
+            continue;
         }
 
         // Each stereo pair = 6 bytes (3B L + 3B R, little-endian signed 24-bit)
@@ -924,10 +946,25 @@ static esp_err_t open_and_start(uint8_t addr, uint8_t iface_num)
              alt.channels, alt.bit_resolution,
              (unsigned long)alt.sample_freq[0]);
 
+    /* A 16-bit mono capture is the DE-19's C-Media (G106). It lists more
+     * than one rate; take 48 kHz, the DSP's rate, when it is offered. */
+    uint32_t rate = alt.sample_freq[0];
+    const bool mono16 = (alt.channels == 1 && alt.bit_resolution == 16);
+    if (mono16) {
+        if (alt.sample_freq_type == 0) {
+            if (alt.sample_freq_lower <= DSP_SAMPLE_RATE_HZ &&
+                DSP_SAMPLE_RATE_HZ <= alt.sample_freq_upper) rate = DSP_SAMPLE_RATE_HZ;
+        } else {
+            const unsigned cap = (unsigned)(sizeof(alt.sample_freq) / sizeof(alt.sample_freq[0]));
+            const unsigned n = alt.sample_freq_type < cap ? alt.sample_freq_type : cap;
+            for (unsigned i = 0; i < n; ++i)
+                if (alt.sample_freq[i] == DSP_SAMPLE_RATE_HZ) rate = DSP_SAMPLE_RATE_HZ;
+        }
+    }
     const uac_host_stream_config_t stream_cfg = {
         .channels = alt.channels,
         .bit_resolution = alt.bit_resolution,
-        .sample_freq = alt.sample_freq[0],
+        .sample_freq = rate,
         .flags = 0,
     };
     err = uac_host_device_start(s_uac_dev, &stream_cfg);
@@ -940,7 +977,9 @@ static esp_err_t open_and_start(uint8_t addr, uint8_t iface_num)
 
     s_channels    = alt.channels;
     s_bit_res     = alt.bit_resolution;
-    s_sample_freq = alt.sample_freq[0];
+    s_sample_freq = rate;
+    s_g106_mono16 = mono16;
+    dsp_set_usb_real_source(mono16);
     s_period_start_us = esp_timer_get_time();
     s_samples_this_period = 0;
     s_peak_left = 0;

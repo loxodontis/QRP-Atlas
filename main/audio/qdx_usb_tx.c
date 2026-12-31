@@ -119,6 +119,26 @@ static EXT_RAM_BSS_ATTR int32_t s_sine[SINE_SIZE + 1];   /* +1: guard point for 
 
 static EXT_RAM_BSS_ATTR uint8_t s_block[SPK_BLOCK_FRAMES * SPK_FRAME_BYTES];
 
+/* G106 via the DE-19: its C-Media 0D8C:0012 plays 16-bit stereo, not the
+ * QDX's 24-bit. The sine table stays 24-bit; a 16-bit stream takes its top
+ * 16 bits, 4 bytes a frame, and writes a block 4/6 the size. */
+static bool s_bits16;
+#define SPK_BLOCK_BYTES ((size_t)SPK_BLOCK_FRAMES * (s_bits16 ? 4u : SPK_FRAME_BYTES))
+static inline uint8_t *put_frame(uint8_t *o, int32_t v)
+{
+    if (s_bits16) {
+        const int32_t w = v >> 8;
+        o[0] = (uint8_t)(w & 0xFF); o[1] = (uint8_t)((w >> 8) & 0xFF);
+        o[2] = o[0]; o[3] = o[1];             /* same tone on L and R */
+        return o + 4;
+    }
+    o[0] = (uint8_t)(v & 0xFF);
+    o[1] = (uint8_t)((v >> 8) & 0xFF);
+    o[2] = (uint8_t)((v >> 16) & 0xFF);
+    o[3] = o[0]; o[4] = o[1]; o[5] = o[2];    /* same tone on L and R */
+    return o + SPK_FRAME_BYTES;
+}
+
 static void build_sine(void)
 {
     const int pct = s_amp_pct;
@@ -142,7 +162,12 @@ void qdx_usb_tx_note_alt(uint8_t addr, uint8_t iface, uint8_t alt_no,
                          const uac_host_dev_alt_param_t *alt)
 {
     if (!cat_is_qdx() || !alt || s.ready) return;
-    if (iface != QDX_USB_TX_PLAYBACK_IFACE || alt_no != QDX_USB_TX_PLAYBACK_ALT ||
+    const bool g106 = cat_is_g106();
+    if (g106) {
+        /* DE-19 C-Media: any alt that is PCM, stereo, 16-bit. */
+        if (alt->format != 1 || alt->bit_resolution != 16 ||
+            alt->channels != QDX_USB_TX_CHANNELS) return;
+    } else if (iface != QDX_USB_TX_PLAYBACK_IFACE || alt_no != QDX_USB_TX_PLAYBACK_ALT ||
         alt->format != 1 || alt->bit_resolution != QDX_USB_TX_BITS ||
         alt->channels != QDX_USB_TX_CHANNELS) return;
     bool rate_ok = false;
@@ -160,6 +185,7 @@ void qdx_usb_tx_note_alt(uint8_t addr, uint8_t iface, uint8_t alt_no,
     s.addr = addr;
     s.iface = iface;
     s.detected = true;
+    s_bits16 = g106;
     ESP_LOGI(TAG, "QDX playback candidate iface=%u alt=%u: 48 kHz stereo 24-bit",
              (unsigned)iface, (unsigned)alt_no);
 }
@@ -186,7 +212,7 @@ void qdx_usb_tx_prepare(void)
         return;
     }
     const uac_host_stream_config_t fmt = {
-        .channels = QDX_USB_TX_CHANNELS, .bit_resolution = QDX_USB_TX_BITS,
+        .channels = QDX_USB_TX_CHANNELS, .bit_resolution = s_bits16 ? 16u : QDX_USB_TX_BITS,
         .sample_freq = QDX_USB_TX_RATE_HZ, .flags = FLAG_STREAM_SUSPEND_AFTER_START,
     };
     err = uac_host_device_start(dev, &fmt);
@@ -389,13 +415,9 @@ int qdx_usb_tx_play_fsk(const uint8_t *tones, int n, float base_hz,
                 v = a + (int32_t)(((int64_t)(b - a) * fr) >> 16);
                 phase += incs[counter / samples_per_sym];
             }
-            o[0] = (uint8_t)(v & 0xFF);
-            o[1] = (uint8_t)((v >> 8) & 0xFF);
-            o[2] = (uint8_t)((v >> 16) & 0xFF);
-            o[3] = o[0]; o[4] = o[1]; o[5] = o[2];   /* same tone on L and R */
-            o += SPK_FRAME_BYTES;
+            o = put_frame(o, v);
         }
-        err = uac_host_device_write(s.dev, s_block, sizeof s_block,
+        err = uac_host_device_write(s.dev, s_block, SPK_BLOCK_BYTES,
                                     pdMS_TO_TICKS(SPK_WRITE_TIMEOUT_MS));
         if (err != ESP_OK) {
             if (out_err && *out_err == ESP_OK) *out_err = err;
@@ -522,13 +544,9 @@ uint64_t qdx_usb_tx_play_segments(qdx_tx_seg_fn next, void *ctx, uint32_t max_ms
             } else if (flush) {
                 flush--;
             }
-            o[0] = (uint8_t)(v & 0xFF);
-            o[1] = (uint8_t)((v >> 8) & 0xFF);
-            o[2] = (uint8_t)((v >> 16) & 0xFF);
-            o[3] = o[0]; o[4] = o[1]; o[5] = o[2];
-            o += SPK_FRAME_BYTES;
+            o = put_frame(o, v);
         }
-        err = uac_host_device_write(s.dev, s_block, sizeof s_block,
+        err = uac_host_device_write(s.dev, s_block, SPK_BLOCK_BYTES,
                                     pdMS_TO_TICKS(SPK_WRITE_TIMEOUT_MS));
         if (err != ESP_OK) {
             if (out_err && *out_err == ESP_OK) *out_err = err;
