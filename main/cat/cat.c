@@ -1845,9 +1845,9 @@ static void process_cat_message(const char *msg, size_t len)
                 s_qdx_align_dial_hz = dial;
                 s_pending_freq_hz   = dial;
                 ESP_LOGI(TAG, "QDX: aligning - dial %lu Hz, VFO will be %lu Hz",
-                         (unsigned long)dial, (unsigned long)(dial - QDX_VFO_OFFSET_HZ));
+                         (unsigned long)dial, (unsigned long)(dial - radio_vfo_offset_hz()));
             } else {
-                freq_hz = raw + QDX_VFO_OFFSET_HZ;
+                freq_hz = raw + radio_vfo_offset_hz();   /* 0 for the G106: its FA is the dial */
                 uint32_t hold = s_qdx_align_dial_hz;
                 if (hold) {
                     if (freq_hz == hold) {

@@ -179,7 +179,9 @@ static int16_t s_cw_cal_hz = 0;  // loaded from NVS at boot, default -60
 // removed in 2026-08 - see the settings note below.)
 int ui_get_if_offset_hz(void)
 {
-    int total_hz = IF_OFFSET_HZ;
+    /* G106 via the DE-19: real audio through a Hilbert, the dial is at 0 Hz
+     * baseband, not at the QMX/QDX 12 kHz IF. */
+    int total_hz = cat_is_g106() ? 0 : IF_OFFSET_HZ;
     const char *m = cat_get_mode_str();
     if (m && strcmp(m, "CW") == 0)
         total_hz += cat_get_cw_offset_hz() + (int)s_cw_cal_hz;
