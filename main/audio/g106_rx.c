@@ -5,6 +5,7 @@
 #include "dsps_fir.h"
 #include "line_in_hilbert.h"
 #include "audio.h"
+#include "dsp.h"   /* dsp_rxaudio_forward - the speaker / listen feed */
 
 static const char *TAG = "g106_rx";
 #define G_CHUNK 256
@@ -67,6 +68,8 @@ bool g106_rx_feed(const uint8_t *le16, size_t frames, int16_t *peak)
             s_iq[2*i + 1] = (int16_t)q;
         }
         audio_push_pairs(s_iq, n);
+        /* Same feed the 24-bit path gives the speaker demodulator. */
+        dsp_rxaudio_forward(s_iq, n);
         le16 += 2 * n;
         frames -= n;
     }
