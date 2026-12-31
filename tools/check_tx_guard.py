@@ -196,6 +196,12 @@ EXEMPT = {
         "2026-11-25 this line passed as 'guarded' only because a COMMENT "
         "above it named the guard - the window rule cannot tell prose from a "
         "call.",
+    ("main/cat/cat_g106.c", "TX; key-down", "G106 CI-V translation"):
+        "Not a keying decision: the comparison that turns a Kenwood TX; "
+        "already written by cat_tx() into the G106's CI-V PTT frame (1C 00 01). "
+        "The only TX; that reaches it is the one cat_qdx_key_down() (cat.c) "
+        "lets through its key window after calling tx_band_guard_allows() "
+        "itself; cat.c routes every write of a G106 link through here.",
 }
 
 

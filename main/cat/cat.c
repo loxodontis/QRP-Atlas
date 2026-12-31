@@ -42,6 +42,8 @@
 #include "rx_audio.h"              // QDX AGC ceiling
 #include "audio.h"                 // QDX TX: monitor, floor re-seed after a burst
 #include "qdx_model.h"             // QDX TX: the operator-set model's bands
+#include "cat_g106.h"              // G106 via DE-19: CI-V under the QDX path
+#include "usb/vcp_ch34x.h"         // DE-19 serial: CH340 1A86:7523
 
 static const char *TAG = "cat";
 
@@ -71,6 +73,10 @@ static const char *TAG = "cat";
 static TaskHandle_t s_poll_task = NULL;
 static EventGroupHandle_t s_evt_group = NULL;
 static cdc_acm_dev_hdl_t s_cdc_dev = NULL;
+/* The open port is a G106 behind a DE-19 (cat_g106.c). Set by try_open_g106(),
+ * cleared at link_gone. While set, every write goes through cat_g106_write(). */
+static volatile bool s_g106 = false;
+bool cat_is_g106(void) { return s_g106; }
 static volatile bool s_cat_ready = false;
 
 /* QDX receive support (ported from Mark Hammond N8MH's QDX port, receive part).
@@ -116,7 +122,7 @@ const char *cat_radio_model(void)
 #define QDX_VFO_OFFSET_HZ 12000u
 static inline uint32_t radio_vfo_offset_hz(void)
 {
-    return s_radio_type == CAT_RADIO_QDX ? QDX_VFO_OFFSET_HZ : 0u;
+    return (s_radio_type == CAT_RADIO_QDX && !s_g106) ? QDX_VFO_OFFSET_HZ : 0u;
 }
 /* First FA of a QDX link = its power-up frequency: take it as the dial and
  * move the VFO below it. Not done when the QDX was already in IQ mode (a USB
@@ -296,6 +302,7 @@ static esp_err_t cat_tx(const void *data, size_t len, uint32_t timeout_ms)
         return ESP_ERR_NOT_ALLOWED;
     }
     tx_hist_note(data, len);
+    if (s_g106) return cat_g106_write((const char *)data, len, timeout_ms);
     return cdc_acm_host_data_tx_blocking(dev, (const uint8_t *)data, len, timeout_ms);
 }
 
@@ -1619,11 +1626,21 @@ static bool handle_rx(const uint8_t *data, size_t data_len, void *user_arg)
     if (!data_len) return true;
     s_last_rx_us = esp_timer_get_time();
     rx_tail_note(data, data_len);
+    if (s_g106) { cat_g106_rx(data, data_len); return true; }   /* CI-V -> Kenwood via g106_inject() */
     cat_term_rx_cb_t term = s_term_rx;
     if (term) { term(data, data_len); return true; }   /* the port is lent to a menu session */
     size_t sent = s_rx_sb ? xStreamBufferSend(s_rx_sb, data, data_len, 0) : 0;
     if (sent < data_len) s_rx_sb_dropped += (uint32_t)(data_len - sent);
     return true;
+}
+
+/* Kenwood text made by cat_g106.c, into the same queue the radio's bytes use. */
+static void g106_inject(const char *s, size_t n)
+{
+    s_last_rx_us = esp_timer_get_time();
+    rx_tail_note((const uint8_t *)s, n);
+    size_t sent = s_rx_sb ? xStreamBufferSend(s_rx_sb, s, n, 0) : 0;
+    if (sent < n) s_rx_sb_dropped += (uint32_t)(n - sent);
 }
 
 static void cat_rx_task(void *arg)
@@ -2358,6 +2375,31 @@ int cat_probe_terminal(void)
     return n;
 }
 
+/* A Xiegu G106 behind a DE-19: the DE-19's CH340 (1A86:7523) at 19200 8N1.
+ * RTS and DTR low, as Xiegu's DE-19 connection data sheet sets them for the
+ * G106 - the QMX path's (true, true) is not used here. */
+static esp_err_t try_open_g106(const cdc_acm_host_device_config_t *cfg)
+{
+    cdc_acm_dev_hdl_t h = NULL;
+    esp_err_t err = ch34x_vcp_open(CH340_PID_1, 0, cfg, &h);
+    if (err != ESP_OK) return err;
+    const cdc_acm_line_coding_t lc = {
+        .dwDTERate = G106_BAUD, .bCharFormat = 0, .bParityType = 0, .bDataBits = 8,
+    };
+    err = cdc_acm_host_line_coding_set(h, &lc);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "G106: line_coding_set failed: 0x%x - closing", err);
+        cdc_acm_host_close(h);
+        return err;
+    }
+    (void)cdc_acm_host_set_control_line_state(h, false, false);
+    s_cdc_dev = h;
+    s_g106 = true;
+    cat_g106_begin(h, g106_inject);
+    ESP_LOGI(TAG, "DE-19 opened (CH340, %d baud 8N1, RTS/DTR low): G106 over CI-V", G106_BAUD);
+    return ESP_OK;
+}
+
 static esp_err_t try_open_qmx(void)
 {
     const cdc_acm_host_device_config_t cfg = {
@@ -2370,7 +2412,7 @@ static esp_err_t try_open_qmx(void)
     };
 
     esp_err_t err = cdc_acm_host_open(QMX_VID, QMX_PID, 0, &cfg, &s_cdc_dev);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) return try_open_g106(&cfg);
 
     ESP_LOGI(TAG, "radio CDC opened");
 
@@ -4592,6 +4634,9 @@ esp_err_t cat_qdx_tx_enter(uint32_t dial_hz)
  * Receive is never restricted. */
 bool cat_qdx_tx_band_ok(uint32_t lo_hz, uint32_t hi_hz)
 {
+    /* G106: transmits 550 kHz - 30 MHz (g106-open F_MIN/F_MAX); no QDX
+     * filter set applies. The region band guard still decides legality. */
+    if (s_g106) return lo_hz >= 550000u && hi_hz <= 30000000u && hi_hz >= lo_hz;
     return qdx_model_tx_band_ok(settings_get_qdx_model(), lo_hz, hi_hz);
 }
 
@@ -5344,6 +5389,7 @@ link_gone:
                 }
                 cdc_acm_host_close(dev);
             }
+            if (s_g106) { cat_g106_end(); s_g106 = false; }
             if (s_radio_type == CAT_RADIO_QDX) {
                 /* Leave nothing of the QDX link for the next radio. */
                 qdx_drop_qmx_queue();
@@ -6321,7 +6367,8 @@ void cat_usb_shutdown(void)
      * routing this would make the last RX command depend on the very handle
      * this function is in the middle of retiring. */
     tx_hist_note(rx, strlen(rx));
-    cdc_acm_host_data_tx_blocking(dev, (const uint8_t *)rx, strlen(rx), 200);
+    if (s_g106) (void)cat_g106_write(rx, strlen(rx), 200);
+    else cdc_acm_host_data_tx_blocking(dev, (const uint8_t *)rx, strlen(rx), 200);
 
     s_cdc_dev = NULL;
     s_cat_ready = false;
