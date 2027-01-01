@@ -24601,6 +24601,14 @@ static void splash_show(bool boot)
     lv_obj_set_style_text_opa(by, LV_OPA_COVER, 0);
     lv_obj_align(by, LV_ALIGN_CENTER, 0, g_splash_img.header.h / 2 + 20);
 
+    /* WC1J: credit the Xiegu patch under the byline. */
+    lv_obj_t *patch = lv_label_create(s);
+    lv_label_set_text(patch, "Xiegu G90/G106 Patch by WC1J");
+    lv_obj_set_style_text_font(patch, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(patch, lv_color_hex(SPLASH_INK), 0);
+    lv_obj_set_style_text_opa(patch, LV_OPA_COVER, 0);
+    lv_obj_align_to(patch, by, LV_ALIGN_OUT_BOTTOM_MID, 0, 12);
+
     if (boot) {
         s_boot_splash = s;          /* ui_splash_fade() removes it */
     } else {
