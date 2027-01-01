@@ -1836,7 +1836,7 @@ static void process_cat_message(const char *msg, size_t len)
                 const uint32_t want = s_qdx_restore_hz;
                 s_qdx_restore_hz = 0;
                 if (want && want != raw &&
-                    qdx_model_tx_band_ok(settings_get_qdx_model(), want, want)) {
+                    (s_g106 || qdx_model_tx_band_ok(settings_get_qdx_model(), want, want))) {
                     dial = want;
                     ESP_LOGI(TAG, "QDX: powered up on %lu Hz, restoring the last dial %lu Hz",
                              (unsigned long)raw, (unsigned long)want);
@@ -4433,7 +4433,9 @@ static void qdx_fill_band_list(uint8_t model)
     s_band_count = 0;
     int n = 0;
     for (size_t b = 0; b < QDX_BAND_COUNT && n < CAT_MAX_BANDS; b++) {
-        if (!qdx_model_has_band(model, b)) continue;
+        /* G106: no QDX filter set - every amateur band in the table, 80-10 m
+         * (11 m has no entry in k_ft8, so it never appears). */
+        if (!s_g106 && !qdx_model_has_band(model, b)) continue;
         for (size_t k = 0; k < sizeof k_ft8 / sizeof k_ft8[0]; k++) {
             if (strcmp(k_ft8[k].name, qdx_bands()[b].name) != 0) continue;
             snprintf(s_band_list[n].name, sizeof s_band_list[n].name, "%s", k_ft8[k].name);
