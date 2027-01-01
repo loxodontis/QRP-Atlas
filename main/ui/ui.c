@@ -24327,6 +24327,7 @@ static const char *mb_status_text(int st)
 {
     const char *m = st == 3 ? cat_radio_model() : NULL;
     if (!m) return MB_STATUS_TXT[st];
+    if (cat_is_g106()) return "G106 connected";   /* WC1J: G106 over the QDX path */
     return !strcmp(m, "QDX") ? "QDX connected" : !strcmp(m, "QMX+") ? "QMX+ connected" : "QMX connected";
 }
 
@@ -24426,6 +24427,10 @@ static void left_drawer_build(void)
     lv_obj_t *tm = mb_label(s_mb, 0, 0, &lv_font_montserrat_20, UI_COLOR_TEXT, "TM");
     lv_obj_update_layout(brand);
     lv_obj_align_to(tm, brand, LV_ALIGN_OUT_RIGHT_TOP, 4, 4);
+    /* WC1J: name the radio mode after the brand. */
+    lv_obj_t *g106 = mb_label(s_mb, 0, 0, &lv_font_montserrat_24, UI_COLOR_TEXT, "(Xiegu G106 mode)");
+    lv_obj_update_layout(tm);
+    lv_obj_align_to(g106, brand, LV_ALIGN_OUT_RIGHT_BOTTOM, lv_obj_get_width(tm) + 10, -6);
     lv_obj_t *const tap[] = { brand, tm };
     for (int i = 0; i < 2; i++) {
         lv_obj_add_flag(tap[i], LV_OBJ_FLAG_CLICKABLE);
